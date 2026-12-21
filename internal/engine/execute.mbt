@@ -5,11 +5,6 @@
 struct MatchResult(Array[Int32])
 
 ///|
-#deprecated("Use `Debug::to_repr` instead", skip_current_package=true)
-#doc(hidden)
-pub extend MatchResult with @debug.Debug::{to_repr}
-
-///|
 pub fn MatchResult::group(self : MatchResult, index : Int32) -> (Int32, Int32)? {
   // Validate before multiplying so large indices cannot wrap into a group.
   guard index >= 0 && index < self.0.length() / 2 else { None }
