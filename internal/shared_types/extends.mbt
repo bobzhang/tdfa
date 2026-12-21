@@ -28,35 +28,3 @@ pub extend Preference with Eq::{equal}
 
 ///|
 pub extend Preference with Hash::{hash}
-
-// --- deprecated: hidden from the generated interface ---
-
-///|
-#deprecated("Use `!=` instead", skip_current_package=true)
-#doc(hidden)
-pub extend Category with Eq::{not_equal}
-
-///|
-#deprecated("Use `Hash::hash_combine` instead", skip_current_package=true)
-#doc(hidden)
-pub extend Category with Hash::{hash_combine}
-
-///|
-#deprecated("Use `Debug::to_repr` instead", skip_current_package=true)
-#doc(hidden)
-pub extend Preference with @debug.Debug::{to_repr}
-
-///|
-#deprecated("Use `!=` instead", skip_current_package=true)
-#doc(hidden)
-pub extend Preference with Eq::{not_equal}
-
-///|
-#deprecated("Use `Hash::hash_combine` instead", skip_current_package=true)
-#doc(hidden)
-pub extend Preference with Hash::{hash_combine}
-
-///|
-#deprecated("Use `Debug::to_repr` instead", skip_current_package=true)
-#doc(hidden)
-pub extend QuantifierMode with @debug.Debug::{to_repr}
