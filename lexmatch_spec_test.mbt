@@ -12,7 +12,7 @@
 /// lexmatch s { (re"PATTERN" as m, before=b, after=_) => ...; _ => ... }
 /// ```
 ///
-/// with moon 0.1.20261010 (`scripts/generate_lexmatch_cases.py` regenerates
+/// with moon 0.1.20261010 (`scripts/generate_lexmatch_cases.mbtx` regenerates
 /// this file). The generator and the comparison come from an independent
 /// review of the engine.
 let lexmatch_inputs : Array[String] = [
