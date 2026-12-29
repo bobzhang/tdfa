@@ -210,8 +210,9 @@ engine.
   `moonbitlang/core`, where they are internal packages.
 - `internal/fuzzgen`, `fuzz`: random pattern generator and differential
   fuzzer against core.
-- `scripts/generate_lexmatch_cases.py`: regenerates `lexmatch_spec_test.mbt`
-  from the installed toolchain.
+- `scripts/generate_lexmatch_cases.mbtx`: regenerates `lexmatch_spec_test.mbt`
+  from the installed toolchain
+  (`moon run --target wasm scripts/generate_lexmatch_cases.mbtx`).
 - `benchmarks`: paired benchmarks against `@string.Regex`.
 
 ## Commands

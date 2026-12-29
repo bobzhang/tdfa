@@ -1,0 +1,332 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/random",
+}
+----
+
+///|
+/// Regenerate `lexmatch_spec_test.mbt` from the installed MoonBit toolchain.
+///
+/// Generates patterns (mostly repetitions of nullable bodies), compiles each one
+/// as a `lexmatch` case, runs them on a fixed set of inputs, and writes the
+/// results as test data. Run from the repository root:
+///
+///     moon run --target wasm scripts/generate_lexmatch_cases.mbtx
+///
+/// Pass `--dry-run` to run the generator and verify counts without modifying
+/// `lexmatch_spec_test.mbt`.
+///
+/// The generated patterns avoid what `lexmatch` literals reject (`\b`, `\B`,
+/// named groups) and negated classes over supplementary characters.
+
+///|
+let quantifiers : ReadOnlyArray[String] = [
+  "*", "*?", "+", "+?", "?", "??", "{0,2}", "{0,2}?", "{2,}", "{2,3}?",
+]
+
+///|
+let atoms : ReadOnlyArray[String] = ["a", "b", "[ab]", ".", "^", "$", "(?:)"]
+
+///|
+let nullable_quantifiers : ReadOnlyArray[String] = [
+  "*", "+", "{2,}", "*?", "{0,3}?",
+]
+
+///|
+let input_chars : ReadOnlyArray[Char] = ['a', 'b', ' ', 'x', '\n']
+
+///|
+fn[T] choice(rng : @random.Rand, items : ReadOnlyArray[T]) -> T {
+  items[rng.int(limit=items.length())]
+}
+
+///|
+fn gen_pattern(rng : @random.Rand, depth : Int32) -> String {
+  if depth == 0 {
+    return choice(rng, atoms)
+  }
+  match rng.int(limit=6) {
+    0 => gen_pattern(rng, 0)
+    1 => "(?:" + gen_pattern(rng, depth - 1) + gen_pattern(rng, depth - 1) + ")"
+    2 =>
+      "(?:" +
+      gen_pattern(rng, depth - 1) +
+      "|" +
+      gen_pattern(rng, depth - 1) +
+      ")"
+    _ => "(?:" + gen_pattern(rng, depth - 1) + ")" + choice(rng, quantifiers)
+  }
+}
+
+///|
+fn quote(s : String) -> String {
+  Json::string(s).stringify()
+}
+
+///|
+fn is_pair_line(line : StringView) -> Bool {
+  // Match `^-?\d+,-?\d+$`.
+  let mut phase = 0
+  let mut digits = 0
+  for ch in line {
+    match phase {
+      0 =>
+        if ch == '-' {
+          phase = 1
+        } else if ch >= '0' && ch <= '9' {
+          phase = 1
+          digits = 1
+        } else {
+          return false
+        }
+      1 =>
+        if ch >= '0' && ch <= '9' {
+          digits += 1
+        } else if ch == ',' && digits > 0 {
+          phase = 2
+          digits = 0
+        } else {
+          return false
+        }
+      2 =>
+        if ch == '-' {
+          phase = 3
+        } else if ch >= '0' && ch <= '9' {
+          phase = 3
+          digits = 1
+        } else {
+          return false
+        }
+      _ => if ch >= '0' && ch <= '9' { digits += 1 } else { return false }
+    }
+  }
+  phase == 3 && digits > 0
+}
+
+///|
+fn replace_version(head : String, version : String) -> String {
+  let marker = "with moon "
+  match head.find(marker) {
+    None => head
+    Some(start) => {
+      let after_marker = start + marker.length()
+      match head[after_marker:].find(" (") {
+        None => head
+        Some(rel_end) => {
+          let end = after_marker + rel_end
+          head[:start].to_owned() + "with " + version + head[end:].to_owned()
+        }
+      }
+    }
+  }
+}
+
+///|
+fn replace_checks_count(tail : String, count : Int32) -> String {
+  let marker = "assert_eq(checks, "
+  match tail.find(marker) {
+    None => tail
+    Some(start) => {
+      let after_marker = start + marker.length()
+      match tail[after_marker:].find(")") {
+        None => tail
+        Some(rel_end) => {
+          let end = after_marker + rel_end
+          tail[:after_marker].to_owned() +
+          count.to_string() +
+          tail[end:].to_owned()
+        }
+      }
+    }
+  }
+}
+
+///|
+fn tail_chars(s : String, max_len : Int32) -> String {
+  if s.length() <= max_len {
+    return s
+  }
+  let mut start = s.length() - max_len
+  // Avoid splitting a UTF-16 surrogate pair.
+  if start < s.length() {
+    let cu = s.code_unit_at(start)
+    if cu >= 0xDC00 && cu <= 0xDFFF {
+      start += 1
+    }
+  }
+  s[start:].to_owned()
+}
+
+///|
+fn main {
+  let mut dry_run = false
+  for arg in @env.args()[1:] {
+    match arg {
+      "-h" | "--help" => {
+        println(
+          "Usage: moon run --target wasm scripts/generate_lexmatch_cases.mbtx [--dry-run]",
+        )
+        return
+      }
+      "--dry-run" => dry_run = true
+      _ => fail("unknown argument: " + arg)
+    }
+  }
+
+  let rng = @random.Rand::pcg(207391UL, 1UL)
+  let patterns : Array[String] = [
+    "(?:a*)*", "(?:a??)+", "(?:(?:a{0,2}?){0,2}?){2,}", "(?:$)*", "(?:$)+", "(?:$){2}",
+    "(?:a|$)+", "a$^", "(?:^|a)*",
+  ]
+  let seen : Set[String] = Set::from_array(patterns)
+  while patterns.length() < 520 {
+    let mut p = gen_pattern(rng, 3)
+    // Force a nullable body under a repetition in half of the cases.
+    if patterns.length() % 2 == 0 {
+      p = "(?:" + p + "|)" + choice(rng, nullable_quantifiers)
+    }
+    if !seen.contains(p) {
+      seen.insert(p)
+      patterns.push(p)
+    }
+  }
+
+  let inputs : Array[String] = [
+    "", "a", "b", "aa", "ab", "ba", "aab", "aba", "bbb", "aaaba", "ababa", "\n",
+    "a\nb", " xaa",
+  ]
+  for _ in 0..<10 {
+    let len = rng.int(limit=15)
+    let sb = StringBuilder()
+    for _ in 0..<len {
+      sb.write_char(choice(rng, input_chars))
+    }
+    inputs.push(sb.to_string())
+  }
+
+  let source = StringBuilder()
+  for i, p in patterns {
+    source.write_string("fn case_\{i}(s : String) -> (Int32, Int32) {\n")
+    source.write_string("  lexmatch s {\n")
+    source.write_string(
+      "    (re\{quote(p)} as m, before=b, after=_) => (b.length(), m.length())\n",
+    )
+    source.write_string("    _ => (-1, -1)\n")
+    source.write_string("  }\n")
+    source.write_string("}\n")
+  }
+  source.write_string("fn main {\n  let inputs = [")
+  for i, s in inputs {
+    if i > 0 {
+      source.write_string(", ")
+    }
+    source.write_string(quote(s))
+  }
+  source.write_string("]\n")
+  for i in 0..<patterns.length() {
+    source.write_string(
+      "  for s in inputs { let x = case_\{i}(s); println(\"\\{x.0},\\{x.1}\") }\n",
+    )
+  }
+  source.write_string("}\n")
+
+  let tmp = @fs.tmpdir(prefix="lexmatch-cases-")
+  defer @fs.remove(tmp, recursive=true)
+  let generated_path = tmp + "/lexmatch_cases.mbtx"
+  @fs.write_text(generated_path, source.to_string())
+
+  let proc = @async.with_timeout(600_000, () => {
+    @process.run(
+      "moon",
+      ["run", generated_path],
+      stdout=Collect,
+      stderr=Collect,
+    )
+  })
+  if proc.exit_code != 0 {
+    fail(tail_chars(proc.stderr_text(), 10000))
+  }
+
+  let results : Array[String] = []
+  for raw_line in proc.stdout_text().split("\n") {
+    let line = raw_line.trim_end(chars="\r")
+    if is_pair_line(line) {
+      results.push(line.to_owned())
+    }
+  }
+  let expected_total = patterns.length() * inputs.length()
+  if results.length() != expected_total {
+    fail(
+      "unexpected result count: got \{results.length()}, expected \{expected_total}",
+    )
+  }
+
+  let version_proc = @process.run("moon", ["version"], stdout=Collect, accepted_exit_code=code => {
+    code == 0
+  })
+  let first_line = version_proc
+    .stdout_text()
+    .split("\n")
+    .next()
+    .unwrap_or("")
+    .trim_end(chars="\r")
+  let version = match first_line.find(" (") {
+    Some(idx) => first_line[:idx].to_owned()
+    None => first_line.trim().to_owned()
+  }
+
+  if dry_run {
+    println(
+      "\{results.length()} comparisons (\{patterns.length()} patterns x \{inputs.length()} inputs) with \{version} (dry-run)",
+    )
+    return
+  }
+
+  let test_path = "lexmatch_spec_test.mbt"
+  let old = @fs.read_text(test_path)
+  guard old.find("let lexmatch_inputs") is Some(inputs_idx) else {
+    fail("could not find `let lexmatch_inputs` in \{test_path}")
+  }
+  guard old.find("///|\ntest \"whole matches agree") is Some(tail_idx) else {
+    fail("could not find test marker in \{test_path}")
+  }
+  let head = replace_version(old[:inputs_idx].to_owned(), version)
+  let tail = replace_checks_count(old[tail_idx:].to_owned(), results.length())
+
+  let out = StringBuilder()
+  out.write_string(head)
+  out.write_string("let lexmatch_inputs : Array[String] = [\n  ")
+  for i, s in inputs {
+    if i > 0 {
+      out.write_string(", ")
+    }
+    out.write_string(quote(s))
+  }
+  out.write_string(
+    ",\n]\n\n///|\nlet lexmatch_cases : Array[(String, String)] = [\n",
+  )
+  let n = inputs.length()
+  for i, p in patterns {
+    out.write_string("  (\{quote(p)}, \"")
+    for j in 0..<n {
+      if j > 0 {
+        out.write_char(' ')
+      }
+      let x = results[i * n + j]
+      out.write_string(if x == "-1,-1" { "-" } else { x })
+    }
+    out.write_string("\"),\n")
+  }
+  out.write_string("]\n\n")
+  out.write_string(tail)
+
+  @fs.write_text(test_path, out.to_string())
+  ignore(@process.run("moon", ["fmt", test_path]))
+  println(
+    "\{results.length()} comparisons (\{patterns.length()} patterns x \{n} inputs) with \{version}",
+  )
+}
